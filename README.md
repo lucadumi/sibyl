@@ -1,6 +1,6 @@
-# Sibyl — Deep-Learning Time-Series Forecasting (with proper backtesting)
+# Sibyl: Deep-Learning Time-Series Forecasting (with proper backtesting)
 
-> **Sibyl** — named for the ancient prophetesses. A forecaster whose real value isn't the
+> **Sibyl**: named for the ancient prophetesses. A forecaster whose real value isn't the
 > prediction but the honest, walk-forward backtesting harness that refuses to fool itself.
 
 A research-grade project that predicts a noisy real-world signal (market volatility,
@@ -36,10 +36,13 @@ The modeling is the easy part. The value is in the rigor:
       dataset, plot it, define the exact prediction task (horizon, target, features).
       _Done: SPY daily bars 2010-2026, causal `src/sibyl/data.py`, overview plot in
       `results/plots/`, task pinned in `notes.md`._
-- [ ] **Baselines + backtest harness.** Implement walk-forward split and the
+- [x] **Baselines + backtest harness.** Implement walk-forward split and the
       naive / moving-average / classical baselines. This harness is the backbone of
       the whole project. Lock in metrics (RMSE, MAE, and for markets: directional
       accuracy).
+      _Done: `src/sibyl/{features,baselines,backtest,metrics}.py` + `scripts/run_backtest.py`.
+      Expanding-window walk-forward with an embargo gap; HAR beats naive and
+      moving-average on SPY (see `results/backtest_metrics.csv`)._
 - [ ] **Deep model v1.** LSTM/GRU with a clean PyTorch training loop
       (early stopping, checkpointing, seed control). Compare against baselines on the
       same backtest. Be honest if it loses.

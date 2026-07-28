@@ -18,8 +18,9 @@ data/interim/
 *.csv
 !requirements.txt
 
-# Results — commit curated tables/plots explicitly, ignore scratch
+# Results: commit curated tables/plots explicitly, ignore scratch
 results/scratch/
+!results/*.csv
 
 # Notebooks
 .ipynb_checkpoints/
