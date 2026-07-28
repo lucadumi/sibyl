@@ -37,7 +37,30 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--horizon", type=int, default=21, help="forecast horizon in days")
     p.add_argument("--initial", type=int, default=756, help="initial train size")
     p.add_argument("--step", type=int, default=63, help="test-block size per fold")
+    p.add_argument("--deep", action="store_true", help="include the neural models (LSTM, GRU)")
+    p.add_argument("--lookback", type=int, default=20, help="sequence length for neural models")
+    p.add_argument("--epochs", type=int, default=80, help="max training epochs per fold")
+    p.add_argument("--seed", type=int, default=1337, help="seed for the neural models")
     return p.parse_args()
+
+
+def build_predictors(args: argparse.Namespace) -> dict:
+    predictors = dict(DEFAULT_BASELINES)
+    if args.deep:
+        from sibyl.train import TorchPredictor  # local import: torch only needed with --deep
+
+        def make(arch: str):
+            return lambda: TorchPredictor(
+                arch=arch,
+                name=arch,
+                lookback=args.lookback,
+                max_epochs=args.epochs,
+                seed=args.seed,
+            )
+
+        predictors["lstm"] = make("lstm")
+        predictors["gru"] = make("gru")
+    return predictors
 
 
 def main() -> None:
@@ -47,8 +70,9 @@ def main() -> None:
     raw = build_dataset(args.ticker, start=args.start, end=args.end, vol_window=args.horizon)
     frame = make_supervised(raw, horizon=args.horizon)
 
+    predictors = build_predictors(args)
     per_fold, preds = run_backtest(
-        frame, DEFAULT_BASELINES, initial=args.initial, step=args.step, embargo=embargo
+        frame, predictors, initial=args.initial, step=args.step, embargo=embargo
     )
     table = aggregate(per_fold)
 
@@ -65,10 +89,11 @@ def main() -> None:
 
     fig, ax = plt.subplots(figsize=(12, 5))
     ax.plot(preds.index, preds["actual"], color="black", lw=1.2, label="actual")
-    styles = {"naive": ":", "moving_avg": "--", "har": "-"}
-    for name in DEFAULT_BASELINES:
-        if name in preds.columns:
-            ax.plot(preds.index, preds[name], lw=0.9, ls=styles.get(name, "-"), label=name)
+    styles = {"naive": ":", "moving_avg": "--", "har": "-", "lstm": "-", "gru": "-."}
+    for name in preds.columns:
+        if name == "actual":
+            continue
+        ax.plot(preds.index, preds[name], lw=0.9, ls=styles.get(name, "-"), label=name)
     ax.set_title(f"{args.ticker}: forward {args.horizon}d realized vol, walk-forward baselines")
     ax.set_ylabel("Annualized realized vol")
     ax.set_xlabel("Date")

@@ -43,9 +43,14 @@ The modeling is the easy part. The value is in the rigor:
       _Done: `src/sibyl/{features,baselines,backtest,metrics}.py` + `scripts/run_backtest.py`.
       Expanding-window walk-forward with an embargo gap; HAR beats naive and
       moving-average on SPY (see `results/backtest_metrics.csv`)._
-- [ ] **Deep model v1.** LSTM/GRU with a clean PyTorch training loop
+- [x] **Deep model v1.** LSTM/GRU with a clean PyTorch training loop
       (early stopping, checkpointing, seed control). Compare against baselines on the
       same backtest. Be honest if it loses.
+      _Done: `src/sibyl/{windows,models,train}.py` add sequence windowing (leak-free,
+      train-only scaling), LSTM/GRU nets, and a `TorchPredictor` that drops into the
+      same walk-forward harness. Over 53 folds the LSTM and GRU edge HAR on RMSE and
+      directional accuracy by a slim but consistent margin. Run with
+      `python scripts/run_backtest.py --deep`; tested under `tests/`._
 - [ ] **Stronger model + ablations.** Add a Transformer/TFT. Ablate lookback
       window, features, and normalization. Produce plots and a results table.
 - [ ] **Writeup.** README with problem, method, results table, plots, and a
