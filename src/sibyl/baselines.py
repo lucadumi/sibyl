@@ -1,7 +1,9 @@
 """Baseline forecasters the deep model must beat.
 
-Each baseline implements a tiny ``fit`` / ``predict`` interface over the
-supervised frame produced by :func:`sibyl.features.make_supervised`, so the
+Each baseline implements a tiny ``fit`` / ``predict`` interface over the full
+supervised frame produced by :func:`sibyl.features.make_supervised` plus integer
+row positions. Working on positions (rather than pre-sliced frames) lets a
+sequence model reach back for history while baselines stay one-liners, so the
 backtest can treat every predictor (baseline or neural net) identically.
 """
 from __future__ import annotations
@@ -11,14 +13,19 @@ import pandas as pd
 
 
 class Predictor:
-    """Minimal interface: fit on a training frame, predict on any frame."""
+    """Minimal interface: fit on training positions, predict on any positions.
+
+    ``frame`` is the whole supervised table and ``idx`` is an integer position
+    array into it. A predictor reads only the rows it is given (and, for sequence
+    models, earlier rows as backward context), never rows in the future of ``p``.
+    """
 
     name = "predictor"
 
-    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "Predictor":
+    def fit(self, frame: pd.DataFrame, train_idx: np.ndarray) -> "Predictor":
         return self
 
-    def predict(self, X: pd.DataFrame) -> np.ndarray:  # pragma: no cover - abstract
+    def predict(self, frame: pd.DataFrame, idx: np.ndarray) -> np.ndarray:  # pragma: no cover
         raise NotImplementedError
 
 
@@ -27,8 +34,8 @@ class NaivePersistence(Predictor):
 
     name = "naive"
 
-    def predict(self, X: pd.DataFrame) -> np.ndarray:
-        return X["rv_m"].to_numpy(dtype=float)
+    def predict(self, frame: pd.DataFrame, idx: np.ndarray) -> np.ndarray:
+        return frame["rv_m"].to_numpy(dtype=float)[idx]
 
 
 class MovingAverageVol(Predictor):
@@ -36,8 +43,8 @@ class MovingAverageVol(Predictor):
 
     name = "moving_avg"
 
-    def predict(self, X: pd.DataFrame) -> np.ndarray:
-        return X["rv_m_ma"].to_numpy(dtype=float)
+    def predict(self, frame: pd.DataFrame, idx: np.ndarray) -> np.ndarray:
+        return frame["rv_m_ma"].to_numpy(dtype=float)[idx]
 
 
 class HARModel(Predictor):
@@ -59,16 +66,17 @@ class HARModel(Predictor):
         intercept = np.ones((cols.shape[0], 1))
         return np.hstack([intercept, cols])
 
-    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "HARModel":
+    def fit(self, frame: pd.DataFrame, train_idx: np.ndarray) -> "HARModel":
+        X = frame.iloc[train_idx]
+        y = frame["target"].to_numpy(dtype=float)[train_idx]
         A = self._design(X)
-        y = np.asarray(y, dtype=float)
         self.coef_, *_ = np.linalg.lstsq(A, y, rcond=None)
         return self
 
-    def predict(self, X: pd.DataFrame) -> np.ndarray:
+    def predict(self, frame: pd.DataFrame, idx: np.ndarray) -> np.ndarray:
         if self.coef_ is None:
             raise RuntimeError("HARModel.predict called before fit")
-        return self._design(X) @ self.coef_
+        return self._design(frame.iloc[idx]) @ self.coef_
 
 
 # Name -> factory (fresh instance per fold so nothing leaks across folds).

@@ -50,27 +50,28 @@ def run_backtest(
     """
     records: List[dict] = []
     pred_frames: List[pd.DataFrame] = []
+    target = frame["target"].to_numpy(dtype=float)
+    reference_all = frame["current_level"].to_numpy(dtype=float)
+    index = frame.index
 
     for k, (tr, te) in enumerate(
         expanding_splits(len(frame), initial=initial, step=step, embargo=embargo)
     ):
-        train, test = frame.iloc[tr], frame.iloc[te]
-        y_train = train["target"].to_numpy(dtype=float)
-        y_test = test["target"].to_numpy(dtype=float)
-        reference = test["current_level"].to_numpy(dtype=float)
+        y_test = target[te]
+        reference = reference_all[te]
 
         fold_preds = {"actual": y_test}
         for name, factory in predictors.items():
             model = factory()
-            model.fit(train, y_train)
-            pred = np.asarray(model.predict(test), dtype=float)
+            model.fit(frame, tr)
+            pred = np.asarray(model.predict(frame, te), dtype=float)
             fold_preds[name] = pred
 
             metrics = summarize(y_test, pred, reference=reference)
             metrics.update({"model": name, "fold": k, "n_test": len(te)})
             records.append(metrics)
 
-        pred_frames.append(pd.DataFrame(fold_preds, index=test.index))
+        pred_frames.append(pd.DataFrame(fold_preds, index=index[te]))
 
     per_fold = pd.DataFrame.from_records(records)
     predictions = pd.concat(pred_frames) if pred_frames else pd.DataFrame()
