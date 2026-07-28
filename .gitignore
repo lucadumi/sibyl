@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Data & artifacts (kept out of git; regenerate via scripts)
+data/raw/
+data/interim/
+*.parquet
+*.csv
+!requirements.txt
+
+# Results — commit curated tables/plots explicitly, ignore scratch
+results/scratch/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
