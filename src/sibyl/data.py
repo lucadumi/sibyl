@@ -4,7 +4,7 @@ Everything in this module is strictly *causal*: a value at timestamp ``t`` is
 computed only from information available up to and including ``t``. Realized
 volatility here is a **trailing** rolling statistic. Turning it into a
 forecasting target (shifting it one step into the future) is the modeling code's
-job — never done here — so that feature construction can never leak the future.
+job, never done here, so that feature construction can never leak the future.
 """
 from __future__ import annotations
 
