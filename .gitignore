@@ -25,6 +25,9 @@ results/scratch/
 # Notebooks
 .ipynb_checkpoints/
 
+# Private planning (career framing, not for the public repo)
+PLAN.md
+
 # OS / editor
 .DS_Store
 .idea/
