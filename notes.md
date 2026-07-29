@@ -44,6 +44,14 @@
   RMSE. Every model sees the same 53 folds, so the honest question is the win rate and
   the size of the average gap next to that gap's own variation. This is what showed the
   nets' edge over HAR is inside the noise (see results).
+- 2026-07-29: Score forecasts as a **cost-aware volatility-targeting strategy**, not
+  only by RMSE. Position = `target_vol / forecast`, capped, lagged one day, charged on
+  turnover. Always report two null hypotheses: buy-and-hold (never rescale) and an
+  oracle sized on realized future vol (the unattainable ceiling). Sharpe on one path is
+  a single draw, so the gap against buy-and-hold gets a paired moving-block bootstrap
+  (21-day blocks, matching the horizon) rather than a bare point estimate.
+- 2026-07-29: Every strategy, including buy-and-hold, is charged for its initial entry,
+  so no strategy gets into its position for free while the rebalancing ones pay.
 - 2026-07-29: Runs are pinned to a **frozen data snapshot** (`data/raw/`, gitignored).
   Two things made repeat runs disagree in the fourth decimal:
   1. `auto_adjust=True` recomputes dividend and split adjustments on every download, so
@@ -154,6 +162,69 @@ table is direction ("features help, lookback does not"), not a leaderboard.
 
 Reproduce with `python scripts/run_ablations.py --ticker SPY --start 2010-01-01 --seeds 3`
 (about 45 minutes on CPU; `--quick` trims every axis for a fast sanity run).
+
+## Cost-aware PnL (SPY 2013-2026, net of 1 bp)
+RMSE says which forecast is closest. It does not say whether the difference is worth
+anything. Each forecast is turned into a position by volatility targeting
+(`position = 0.15 / forecast`, capped at 2x, lagged one day so a forecast made at t
+earns t+1's return), and charged for turnover. Two null hypotheses are always shown:
+`buy_and_hold` never rescales, and `oracle` sizes on the realized future vol, which no
+one can know.
+
+| strategy     | Sharpe | ann vol | vol target miss | max DD | ann turnover |
+|--------------|--------|---------|-----------------|--------|--------------|
+| oracle       | 2.14   | 0.152   | 0.002           | -12%   | 10.0         |
+| har          | 0.96   | 0.154   | 0.004           | -21%   | 18.8         |
+| lstm         | 0.95   | 0.160   | 0.010           | -26%   | 8.2          |
+| gru          | 0.95   | 0.155   | 0.005           | -23%   | 9.8          |
+| transformer  | 0.88   | 0.163   | 0.013           | -26%   | 14.3         |
+| naive        | 0.88   | 0.164   | 0.014           | -20%   | 10.1         |
+| buy_and_hold | 0.87   | 0.170   | 0.020           | -34%   | 0.1          |
+| moving_avg   | 0.79   | 0.185   | 0.035           | -39%   | 2.1          |
+
+**A perfect vol forecast would be worth a fortune, and ours capture almost none of it.**
+The oracle lifts Sharpe from 0.87 to 2.14 and cuts max drawdown from -34% to -12%, so
+volatility forecasting is genuinely valuable in principle. Every real model lands
+between 0.79 and 0.96, capturing roughly 7 percent of the available gain. A paired
+moving-block bootstrap of the Sharpe gap against buy-and-hold:
+
+| strategy    | Sharpe gap | 95% interval    | beats buy-and-hold |
+|-------------|------------|-----------------|--------------------|
+| oracle      | +1.27      | [+0.97, +1.60]  | 100%               |
+| har         | +0.09      | [-0.14, +0.32]  | 74%                |
+| lstm        | +0.08      | [-0.09, +0.25]  | 78%                |
+| gru         | +0.08      | [-0.12, +0.28]  | 74%                |
+| transformer | +0.02      | [-0.20, +0.23]  | 54%                |
+| naive       | +0.01      | [-0.29, +0.31]  | 50%                |
+| moving_avg  | -0.08      | [-0.27, +0.11]  | 19%                |
+
+Only the oracle's interval excludes zero. **No real forecast reliably beats simply
+holding SPY**, which is the same verdict the paired RMSE test reached, now in units a
+desk would care about.
+
+### Costs change the ranking, and RMSE never saw it coming
+HAR wins on Sharpe at 1 bp but trades more than twice as much as the LSTM (18.8 vs 8.2
+annual turnover), so it decays fastest as trading gets expensive:
+
+| cost (bps)   | 0    | 1    | 5    | 10   | 20   |
+|--------------|------|------|------|------|------|
+| har          | 0.97 | 0.96 | 0.91 | 0.85 | 0.72 |
+| lstm         | 0.96 | 0.95 | 0.93 | 0.90 | 0.85 |
+| gru          | 0.96 | 0.95 | 0.92 | 0.89 | 0.83 |
+| buy_and_hold | 0.87 | 0.87 | 0.87 | 0.87 | 0.87 |
+
+The ranking flips around 3 to 5 bps, and past roughly 17 bps HAR falls below
+buy-and-hold while the LSTM is still ahead. **The LSTM's real advantage is not accuracy,
+it is smoothness**: its forecasts move less, so it trades less, so it survives higher
+costs. RMSE and directional accuracy are both blind to this, which is the argument for
+scoring a forecast the way it would actually be used.
+
+Caveats: financing is charged at zero by default while average leverage is about 1.15,
+which mildly flatters every targeted strategy relative to buy-and-hold (pass
+`--financing-bps` to charge it). The oracle uses information from the future by
+construction and is a ceiling, not a strategy.
+
+Reproduce with `python scripts/run_backtest.py --deep` then `python scripts/run_pnl.py`.
 
 ## Open questions
 - Data source: `yfinance` daily bars to start; revisit intraday later if needed.
