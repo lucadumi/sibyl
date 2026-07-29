@@ -62,16 +62,26 @@ The modeling is the easy part. The value is in the rigor:
       `results/ablation_metrics.csv` and `results/plots/spy_ablations.png`.
       The Transformer **loses to HAR** and is the most seed-unstable model. Only the
       feature axis moves RMSE by more than seed noise. See `notes.md`._
+- [x] **Cost-aware PnL.** Turn each forecast into a volatility-targeted position,
+      charge for turnover, and compare against buy-and-hold and a perfect-foresight
+      oracle.
+      _Done: `src/sibyl/pnl.py` + `scripts/run_pnl.py`. A perfect vol forecast would
+      lift Sharpe from 0.87 to 2.14, but every real model captures only ~7 percent of
+      that and none beats buy-and-hold significantly (bootstrap intervals all straddle
+      zero). Costs flip the ranking: HAR wins at 1 bp but trades 2.3x more than the
+      LSTM, so past ~4 bps the LSTM is ahead. See `notes.md`._
 - [ ] **Writeup.** README with problem, method, results table, plots, and a
       short "what I learned / what surprised me" section.
 
 ## Reproducing the results
 ```bash
 python scripts/run_backtest.py --ticker SPY --start 2010-01-01 --deep   # headline table
+python scripts/run_pnl.py --ticker SPY --start 2010-01-01               # cost-aware PnL
 python scripts/run_ablations.py --ticker SPY --start 2010-01-01 --seeds 3  # ablation grid
 python scripts/run_ablations.py --quick                                 # fast sanity run
 python -m pytest tests/ -q                                              # test suite
 ```
+`run_pnl.py` reads the predictions saved by `run_backtest.py`, so run the backtest first.
 Both scripts pin a frozen price snapshot under `data/raw/` (gitignored) so repeat runs
 are comparable; `auto_adjust` revisions and unsettled intraday bars otherwise move the
 numbers between downloads. Delete the snapshot or pass `--no-cache` to refresh.
@@ -80,6 +90,8 @@ numbers between downloads. Delete the snapshot or pass `--no-cache` to refresh.
 - RMSE / MAE vs every baseline, on the walk-forward backtest.
 - For financial targets: directional accuracy and a simple, cost-aware backtest PnL
   (with transaction costs) so the result is not fooled by leakage.
+  _Done: `scripts/run_pnl.py` scores every forecast as a volatility-targeting strategy
+  net of turnover costs, against buy-and-hold and a perfect-foresight oracle._
 
 ## Pitfalls to avoid (these are the interview talking points)
 - Lookahead leakage from scaling on the full series (scale per-fold instead).
