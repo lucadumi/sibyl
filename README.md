@@ -48,13 +48,33 @@ The modeling is the easy part. The value is in the rigor:
       same backtest. Be honest if it loses.
       _Done: `src/sibyl/{windows,models,train}.py` add sequence windowing (leak-free,
       train-only scaling), LSTM/GRU nets, and a `TorchPredictor` that drops into the
-      same walk-forward harness. Over 53 folds the LSTM and GRU edge HAR on RMSE and
-      directional accuracy by a slim but consistent margin. Run with
-      `python scripts/run_backtest.py --deep`; tested under `tests/`._
-- [ ] **Stronger model + ablations.** Add a Transformer/TFT. Ablate lookback
+      same walk-forward harness. Over 53 folds the LSTM and GRU beat naive and
+      moving-average clearly, but only **match** HAR: they win about 60 to 64 percent
+      of folds and the average gap is well inside the noise (paired t under 1). Run
+      with `python scripts/run_backtest.py --deep`; tested under `tests/`._
+- [x] **Stronger model + ablations.** Add a Transformer/TFT. Ablate lookback
       window, features, and normalization. Produce plots and a results table.
+      _Done: `src/sibyl/models.py` adds a small Transformer encoder (sinusoidal
+      positions, last-timestep readout) and `src/sibyl/ablation.py` +
+      `scripts/run_ablations.py` sweep four axes one factor at a time
+      (architecture, lookback, feature subset, normalization) over multiple seeds,
+      scoring every configuration on the same walk-forward folds. Results in
+      `results/ablation_metrics.csv` and `results/plots/spy_ablations.png`.
+      The Transformer **loses to HAR** and is the most seed-unstable model. Only the
+      feature axis moves RMSE by more than seed noise. See `notes.md`._
 - [ ] **Writeup.** README with problem, method, results table, plots, and a
       short "what I learned / what surprised me" section.
+
+## Reproducing the results
+```bash
+python scripts/run_backtest.py --ticker SPY --start 2010-01-01 --deep   # headline table
+python scripts/run_ablations.py --ticker SPY --start 2010-01-01 --seeds 3  # ablation grid
+python scripts/run_ablations.py --quick                                 # fast sanity run
+python -m pytest tests/ -q                                              # test suite
+```
+Both scripts pin a frozen price snapshot under `data/raw/` (gitignored) so repeat runs
+are comparable; `auto_adjust` revisions and unsettled intraday bars otherwise move the
+numbers between downloads. Delete the snapshot or pass `--no-cache` to refresh.
 
 ## Metrics to report
 - RMSE / MAE vs every baseline, on the walk-forward backtest.
