@@ -8,6 +8,7 @@ job, never done here, so that feature construction can never leak the future.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -37,7 +38,12 @@ def download_prices(
         df.columns = df.columns.get_level_values(0)
     df.columns = [str(c).lower() for c in df.columns]
     df.index.name = "date"
-    return df
+    # Drop incomplete bars. Querying during market hours returns a row whose close
+    # is unsettled (or NaN), and a single NaN close is not harmless here: it
+    # poisons every trailing window that spans it and, because the target is
+    # shifted back by the horizon, silently deletes a usable row `horizon` days
+    # earlier. Only settled bars enter the pipeline.
+    return df[df["close"].notna()]
 
 
 def log_returns(close: pd.Series) -> pd.Series:
@@ -73,3 +79,32 @@ def build_dataset(
     ret = log_returns(close)
     rv = realized_vol(ret, window=vol_window)
     return pd.DataFrame({"close": close, "log_return": ret, "realized_vol": rv})
+
+
+def cached_dataset(
+    ticker: str = DEFAULT_TICKER,
+    start: str = "2010-01-01",
+    end: Optional[str] = None,
+    vol_window: int = 21,
+    cache_dir: Optional[Path] = None,
+) -> pd.DataFrame:
+    """:func:`build_dataset` with an on-disk cache keyed by the request.
+
+    This is a correctness tool, not just a speed one. ``auto_adjust=True`` means
+    yfinance recomputes dividend and split adjustments on every call, so the same
+    request on two different days returns slightly different history and the
+    reported metrics drift in the fourth decimal for no modelling reason. Pinning
+    one snapshot keeps the headline table and the ablation table comparable, and
+    keeps a rerun honest. Delete the file to refresh.
+    """
+    if cache_dir is None:
+        return build_dataset(ticker, start=start, end=end, vol_window=vol_window)
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    key = f"{ticker}_{start}_{end or 'latest'}_{vol_window}.csv"
+    path = cache_dir / key
+    if path.exists():
+        return pd.read_csv(path, index_col=0, parse_dates=True)
+    frame = build_dataset(ticker, start=start, end=end, vol_window=vol_window)
+    frame.to_csv(path)
+    return frame
