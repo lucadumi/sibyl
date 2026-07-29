@@ -4,14 +4,17 @@
 baselines, so the walk-forward backtest treats an LSTM exactly like HAR. It
 refits from scratch on each fold with:
 
-* feature and target scaling fit on the training positions only,
+* feature and target normalization fit on the training positions only,
 * a time-ordered validation tail (with an inner embargo) for early stopping,
 * fixed seeds so a fold's result is reproducible.
+
+The knobs the ablation varies (architecture, lookback, feature subset,
+normalization) are all constructor arguments, so one class covers the whole grid.
 """
 from __future__ import annotations
 
 import random
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -19,8 +22,9 @@ import torch
 from torch import nn
 
 from sibyl.baselines import Predictor
-from sibyl.models import ARCHITECTURES
-from sibyl.windows import Scaler, feature_matrix, make_windows, time_split
+from sibyl.features import FEATURE_COLS
+from sibyl.models import ARCHITECTURES, build_model
+from sibyl.windows import NORMALIZATIONS, Normalizer, feature_matrix, make_windows, time_split
 
 
 def set_seed(seed: int) -> None:
@@ -38,9 +42,12 @@ class TorchPredictor(Predictor):
         arch: str = "lstm",
         name: Optional[str] = None,
         lookback: int = 20,
-        hidden: int = 32,
-        num_layers: int = 1,
-        dropout: float = 0.0,
+        feature_cols: Optional[Sequence[str]] = None,
+        normalization: str = "standard",
+        hidden: Optional[int] = None,
+        num_layers: Optional[int] = None,
+        dropout: Optional[float] = None,
+        model_kwargs: Optional[dict] = None,
         lr: float = 1e-3,
         weight_decay: float = 1e-5,
         max_epochs: int = 80,
@@ -53,12 +60,19 @@ class TorchPredictor(Predictor):
     ) -> None:
         if arch not in ARCHITECTURES:
             raise ValueError(f"unknown arch {arch!r}; choose from {list(ARCHITECTURES)}")
+        if normalization not in NORMALIZATIONS:
+            raise ValueError(
+                f"unknown normalization {normalization!r}; choose from {list(NORMALIZATIONS)}"
+            )
         self.arch = arch
         self.name = name or arch
         self.lookback = lookback
+        self.feature_cols = list(feature_cols) if feature_cols else list(FEATURE_COLS)
+        self.normalization = normalization
         self.hidden = hidden
         self.num_layers = num_layers
         self.dropout = dropout
+        self.model_kwargs = dict(model_kwargs or {})
         self.lr = lr
         self.weight_decay = weight_decay
         self.max_epochs = max_epochs
@@ -70,31 +84,31 @@ class TorchPredictor(Predictor):
         self.device = device
 
         self._model: Optional[nn.Module] = None
-        self._x_scaler: Optional[Scaler] = None
-        self._y_scaler: Optional[Scaler] = None
+        self._norm: Optional[Normalizer] = None
 
     def fit(self, frame: pd.DataFrame, train_idx: np.ndarray) -> "TorchPredictor":
         set_seed(self.seed)
         train_idx = np.asarray(train_idx, dtype=int)
-        X = feature_matrix(frame)
+        X = feature_matrix(frame, self.feature_cols)
         y = frame["target"].to_numpy(dtype=float)
 
-        # Scale using training rows only, then apply everywhere (no test leakage).
-        self._x_scaler = Scaler.fit(X[train_idx])
-        self._y_scaler = Scaler.fit(y[train_idx].reshape(-1, 1))
-        Xs = self._x_scaler.transform(X).astype(np.float32)
+        # Normalize using training rows only, then apply everywhere (no test leakage).
+        self._norm = Normalizer.fit(X[train_idx], y[train_idx], kind=self.normalization)
+        Xs = self._norm.transform_x(X).astype(np.float32)
 
         core_idx, val_idx = time_split(train_idx, self.val_frac, self.embargo)
         Xc, kc = make_windows(Xs, core_idx, self.lookback)
         Xv, kv = make_windows(Xs, val_idx, self.lookback)
-        yc = self._y_scaler.transform(y[kc].reshape(-1, 1)).ravel().astype(np.float32)
-        yv = self._y_scaler.transform(y[kv].reshape(-1, 1)).ravel().astype(np.float32)
+        yc = self._norm.transform_y(y[kc]).astype(np.float32)
+        yv = self._norm.transform_y(y[kv]).astype(np.float32)
 
-        model = ARCHITECTURES[self.arch](
+        model = build_model(
+            self.arch,
             n_features=X.shape[1],
             hidden=self.hidden,
             num_layers=self.num_layers,
             dropout=self.dropout,
+            **self.model_kwargs,
         ).to(self.device)
         opt = torch.optim.Adam(model.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         loss_fn = nn.MSELoss()
@@ -139,10 +153,10 @@ class TorchPredictor(Predictor):
         return self
 
     def predict(self, frame: pd.DataFrame, idx: np.ndarray) -> np.ndarray:
-        if self._model is None or self._x_scaler is None or self._y_scaler is None:
+        if self._model is None or self._norm is None:
             raise RuntimeError("TorchPredictor.predict called before fit")
         idx = np.asarray(idx, dtype=int)
-        Xs = self._x_scaler.transform(feature_matrix(frame)).astype(np.float32)
+        Xs = self._norm.transform_x(feature_matrix(frame, self.feature_cols)).astype(np.float32)
         seqs, kept = make_windows(Xs, idx, self.lookback)
 
         out = np.full(len(idx), np.nan, dtype=float)
@@ -150,8 +164,8 @@ class TorchPredictor(Predictor):
             return out
         self._model.eval()
         with torch.no_grad():
-            z = self._model(torch.from_numpy(seqs).to(self.device)).cpu().numpy().reshape(-1, 1)
-        preds = np.clip(self._y_scaler.inverse(z).ravel(), 1e-4, None)  # vol is positive
+            z = self._model(torch.from_numpy(seqs).to(self.device)).cpu().numpy()
+        preds = np.clip(self._norm.inverse_y(z), 1e-4, None)  # vol is positive
 
         pos_to_pred = dict(zip(kept.tolist(), preds.tolist()))
         for i, p in enumerate(idx.tolist()):

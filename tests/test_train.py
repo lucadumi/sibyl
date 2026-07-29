@@ -44,4 +44,38 @@ def test_predict_before_fit_raises():
 
 def test_unknown_arch_raises():
     with pytest.raises(ValueError):
-        TorchPredictor(arch="transformer")
+        TorchPredictor(arch="not_a_real_arch")
+
+
+@pytest.mark.parametrize("arch", ["lstm", "gru", "transformer"])
+def test_every_architecture_trains_and_predicts(arch):
+    f = _frame()
+    te = np.arange(320, 380)
+    p = TorchPredictor(arch=arch, max_epochs=3, seed=0).fit(f, np.arange(0, 300)).predict(f, te)
+    assert p.shape == (len(te),)
+    assert np.all(np.isfinite(p)) and np.all(p > 0)
+
+
+@pytest.mark.parametrize("norm", ["standard", "log", "none"])
+def test_every_normalization_returns_positive_vol(norm):
+    f = _frame()
+    te = np.arange(320, 380)
+    p = (
+        TorchPredictor(normalization=norm, max_epochs=3, seed=0)
+        .fit(f, np.arange(0, 300))
+        .predict(f, te)
+    )
+    assert np.all(np.isfinite(p)) and np.all(p > 0)
+
+
+def test_feature_subset_limits_model_input():
+    f = _frame()
+    model = TorchPredictor(feature_cols=["rv_m"], max_epochs=2, seed=0).fit(f, np.arange(0, 300))
+    # the net was built for exactly one input channel, so a wider frame is ignored.
+    assert model._model.lstm.input_size == 1
+    assert np.all(model.predict(f, np.arange(320, 380)) > 0)
+
+
+def test_unknown_normalization_raises():
+    with pytest.raises(ValueError):
+        TorchPredictor(normalization="minmax")

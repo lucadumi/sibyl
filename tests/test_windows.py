@@ -1,7 +1,9 @@
 """Sequence windowing and leak-free scaling."""
 import numpy as np
+import pandas as pd
+import pytest
 
-from sibyl.windows import Scaler, make_windows, time_split
+from sibyl.windows import Normalizer, Scaler, feature_matrix, make_windows, time_split
 
 
 def test_make_windows_shape_and_causality():
@@ -40,3 +42,42 @@ def test_time_split_embargo_gap():
     assert list(val) == list(range(80, 100))
     assert len(core) == 100 - 20 - 21
     assert core[-1] == 58  # last core position sits before the 21-row gap
+
+
+def test_feature_matrix_selects_and_orders_columns():
+    f = pd.DataFrame(
+        {c: np.arange(5) * i for i, c in enumerate(["rv_d", "rv_w", "rv_m", "rv_q", "rv_m_ma"], 1)}
+    )
+    assert feature_matrix(f).shape == (5, 5)
+    subset = feature_matrix(f, ["rv_m", "rv_d"])
+    assert subset.shape == (5, 2)
+    assert np.allclose(subset[:, 0], f["rv_m"])  # requested order is respected
+
+
+@pytest.mark.parametrize("kind", ["standard", "log", "none"])
+def test_normalizer_roundtrips_target(kind):
+    X = np.random.RandomState(0).rand(50, 3) + 0.1
+    y = np.random.RandomState(1).rand(50) * 0.3 + 0.05
+    nz = Normalizer.fit(X, y, kind=kind)
+    assert np.allclose(nz.inverse_y(nz.transform_y(y)), y)
+
+
+def test_normalizer_fits_on_train_rows_only():
+    X = np.vstack([np.zeros((10, 2)), np.ones((10, 2)) * 100])
+    y = np.concatenate([np.full(10, 0.1), np.full(10, 5.0)])
+    nz = Normalizer.fit(X[:10], y[:10], kind="standard")
+    assert np.allclose(nz.x_scaler.mean, 0.0)  # unseen block never moved the stats
+    assert np.allclose(nz.y_scaler.mean, 0.1)
+
+
+def test_normalizer_none_is_a_passthrough():
+    X = np.random.RandomState(0).randn(10, 2)
+    y = np.random.RandomState(1).rand(10) + 0.1
+    nz = Normalizer.fit(X, y, kind="none")
+    assert np.allclose(nz.transform_x(X), X)
+    assert np.allclose(nz.transform_y(y), y)
+
+
+def test_normalizer_rejects_unknown_kind():
+    with pytest.raises(ValueError):
+        Normalizer.fit(np.zeros((5, 2)), np.ones(5), kind="minmax")

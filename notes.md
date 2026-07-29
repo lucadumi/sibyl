@@ -27,24 +27,133 @@
   time-ordered validation tail (inner embargo = horizon), and fixed seeds for
   reproducibility. Predictors share the baselines' `(frame, positions)` interface so a
   net drops into the same walk-forward backtest as HAR.
+- 2026-07-28: Stronger model = a small **Transformer encoder** (2 layers, 4 heads,
+  hidden 32, fixed sinusoidal positions, last-timestep readout). Attention is unmasked
+  across the window, which is safe because the window is built causally: every timestep
+  it can attend to is already at or before the prediction day.
+- 2026-07-28: Ablations are **one factor at a time** around a fixed reference config
+  (LSTM, lookback 20, all features, standardized target) across four axes: architecture,
+  lookback, feature subset, and normalization. One knob at a time is what makes a
+  result attributable; a full grid would say which corner won but not which choice
+  earned it. Every config is re-fit per fold by the same harness, so nothing is
+  flattered by a shortcut.
+- 2026-07-28: The normalization axis doubles as a leakage guard. All three recipes
+  (`standard`, `log`, `none`) fit their statistics on training rows only, so switching
+  recipes changes the model, never the information set.
+- 2026-07-29: Report a **paired fold-by-fold comparison**, not just a ranking of mean
+  RMSE. Every model sees the same 53 folds, so the honest question is the win rate and
+  the size of the average gap next to that gap's own variation. This is what showed the
+  nets' edge over HAR is inside the noise (see results).
+- 2026-07-29: Runs are pinned to a **frozen data snapshot** (`data/raw/`, gitignored).
+  Two things made repeat runs disagree in the fourth decimal:
+  1. `auto_adjust=True` recomputes dividend and split adjustments on every download, so
+     3188 of 4166 closes changed between two pulls taken a day apart.
+  2. Querying during market hours returns an unsettled bar. A single NaN close is not
+     harmless: trailing windows spanning it go NaN, and because the target is the
+     trailing vol shifted back by the horizon, it silently deleted a usable row 21 days
+     *earlier*. `download_prices` now drops incomplete bars at the source.
+  Without this the headline table and the ablation table were not comparable, since
+  they had been built from different downloads.
 
 ## Results (SPY 2010-2026, 53 folds)
-Mean +/- std across folds (lower RMSE/MAE is better, higher dir-acc is better):
+All numbers below come from one frozen data snapshot (see the reproducibility note),
+mean +/- std across folds (lower RMSE/MAE is better, higher dir-acc is better):
 
-| model      | RMSE            | MAE             | dir. acc |
-|------------|-----------------|-----------------|----------|
-| lstm       | 0.058 +/- 0.059 | 0.048 +/- 0.046 | 0.67     |
-| gru        | 0.058 +/- 0.057 | 0.048 +/- 0.043 | 0.66     |
-| har        | 0.059 +/- 0.054 | 0.048 +/- 0.040 | 0.65     |
-| naive      | 0.067 +/- 0.067 | 0.056 +/- 0.061 | 0.00     |
-| moving_avg | 0.068 +/- 0.075 | 0.059 +/- 0.064 | 0.64     |
+| model       | RMSE            | MAE             | dir. acc |
+|-------------|-----------------|-----------------|----------|
+| lstm        | 0.058 +/- 0.059 | 0.048 +/- 0.046 | 0.67     |
+| gru         | 0.058 +/- 0.057 | 0.048 +/- 0.043 | 0.66     |
+| har         | 0.059 +/- 0.054 | 0.048 +/- 0.040 | 0.65     |
+| transformer | 0.060 +/- 0.058 | 0.050 +/- 0.045 | 0.67     |
+| naive       | 0.067 +/- 0.067 | 0.056 +/- 0.061 | 0.00     |
+| moving_avg  | 0.068 +/- 0.075 | 0.059 +/- 0.064 | 0.64     |
 
-HAR beats naive and moving-average on every error metric. Naive dir-acc is 0 by
-construction (persistence predicts no change), a sanity check on the directional
-metric. The LSTM and GRU edge HAR on both RMSE and directional accuracy, by a slim
-but consistent margin. Honest read: HAR is a very strong baseline for realized vol,
-so the nets improve on it rather than dominate it. Reproduce with
-`python scripts/run_backtest.py --ticker SPY --start 2010-01-01 --deep`.
+Naive dir-acc is 0 by construction (persistence predicts no change), a sanity check
+on the directional metric.
+
+### The headline ranking does not survive a paired test
+Ranking by mean RMSE hides how noisy the gaps are. Since every model is scored on the
+same 53 folds, the sharper question is how often a model wins on a given fold, and how
+big its average edge is next to the fold-to-fold variation of that edge:
+
+| model       | beats HAR | mean RMSE gain | gap std | t-stat |
+|-------------|-----------|----------------|---------|--------|
+| lstm        | 64%       | +0.00078       | 0.0096  | +0.59  |
+| gru         | 60%       | +0.00077       | 0.0066  | +0.85  |
+| transformer | 49%       | -0.00179       | 0.0101  | -1.29  |
+| naive       | 23%       | -0.00813       | 0.0169  | -3.49  |
+| moving_avg  | 47%       | -0.00958       | 0.0353  | -1.97  |
+
+**The LSTM and GRU do not convincingly beat HAR.** They win about 60 to 64 percent of
+folds, but the average gain (0.0008) is an order of magnitude smaller than the
+fold-to-fold spread of that gain (0.0066 to 0.0096), giving t-statistics under 1. The
+same test flags naive as clearly worse (t = -3.49), so it does have the power to
+detect a real difference; it simply does not find one here. Seed noise points the same
+way: re-running the reference LSTM under three seeds moves mean RMSE by roughly 0.0005,
+comparable to the entire claimed margin over HAR.
+
+**The Transformer loses to HAR** (0.0604 vs 0.0586, t = -1.29) despite matching the
+LSTM on directional accuracy. Adding capacity did not help on ~3,300 training rows of
+a noise-dominated, strongly mean-reverting series.
+
+Honest read: the defensible claim is that the recurrent nets *match* HAR and clearly
+beat naive and moving-average, not that they beat HAR. HAR is a very strong baseline
+for realized volatility, and the fanciest model here is the worst of the three nets.
+Reproduce with `python scripts/run_backtest.py --ticker SPY --start 2010-01-01 --deep`.
+
+## Ablations (SPY 2010-2026, 53 folds, 3 seeds)
+One knob varied at a time around a reference config (LSTM, lookback 20, all features,
+standardized target). `seed std` is the spread of the fold-mean across seeds, and it is
+the number that decides whether a gap is real. HAR scores 0.0586 on the same folds.
+
+| axis          | setting      | RMSE   | seed std | dir. acc |
+|---------------|--------------|--------|----------|----------|
+| architecture  | lstm         | 0.0578 | 0.00045  | 0.667    |
+| architecture  | gru          | 0.0584 | 0.00067  | 0.661    |
+| architecture  | transformer  | 0.0600 | 0.00166  | 0.669    |
+| lookback      | 60           | 0.0576 | 0.00051  | 0.668    |
+| lookback      | 20           | 0.0578 | 0.00045  | 0.667    |
+| lookback      | 10           | 0.0580 | 0.00045  | 0.665    |
+| lookback      | 40           | 0.0581 | 0.00026  | 0.665    |
+| lookback      | 5            | 0.0584 | 0.00078  | 0.665    |
+| features      | all          | 0.0578 | 0.00045  | 0.667    |
+| features      | no_quarterly | 0.0586 | 0.00052  | 0.662    |
+| features      | no_smoothed  | 0.0586 | 0.00078  | 0.660    |
+| features      | har          | 0.0589 | 0.00041  | 0.668    |
+| features      | level_only   | 0.0602 | 0.00033  | 0.655    |
+| normalization | standard     | 0.0578 | 0.00045  | 0.667    |
+| normalization | log          | 0.0578 | 0.00022  | 0.690    |
+| normalization | none         | 0.0589 | 0.00050  | 0.660    |
+
+**Only the feature axis produces gaps clearly larger than seed noise.** Going from all
+five columns to the current level alone costs 0.0024 RMSE, roughly five times the seed
+spread, and the ordering is monotone: every column removed makes things worse. That is
+the one solid conclusion here. Note `level_only` (0.0602) is worse than HAR, so the net
+is not just relearning persistence, it is genuinely combining horizons.
+
+**Normalization matters, but only as "do it at all".** Turning scaling off costs 0.0011.
+Standardized and log targets are indistinguishable on RMSE (0.05782 vs 0.05784), though
+the log target gives the best directional accuracy of any run (0.690 vs 0.667) and the
+tightest seed spread, which fits the fact that vol is positive and right-skewed.
+
+**The lookback axis is noise.** The spread across all five settings (0.0576 to 0.0584)
+is about the size of the seed spread. A single-seed version of this same grid ranked
+lookback 5 the second *best* setting; with three seeds it is the *worst*. That reversal
+is the clearest argument in this project for never tuning on one seed.
+
+**The Transformer is the least stable model, not just the weakest.** Its seed spread
+(0.00166) is nearly four times the LSTM's, and its three runs came in at 0.0604, 0.0582
+and 0.0615. One of those three would have beaten HAR. Reporting only the lucky seed
+would have produced the opposite headline.
+
+**Selection caveat.** These configurations are scored on the same walk-forward folds
+used to report results, so the best cell is optimistically biased and the ablation is
+exploratory analysis, not a clean model-selection procedure. An unbiased version needs
+an inner selection loop that never touches the outer test folds. The honest use of this
+table is direction ("features help, lookback does not"), not a leaderboard.
+
+Reproduce with `python scripts/run_ablations.py --ticker SPY --start 2010-01-01 --seeds 3`
+(about 45 minutes on CPU; `--quick` trims every axis for a fast sanity run).
 
 ## Open questions
 - Data source: `yfinance` daily bars to start; revisit intraday later if needed.
