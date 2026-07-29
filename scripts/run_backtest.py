@@ -21,9 +21,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from sibyl.backtest import aggregate, run_backtest  # noqa: E402
+from sibyl.backtest import aggregate, paired_comparison, run_backtest  # noqa: E402
 from sibyl.baselines import DEFAULT_BASELINES  # noqa: E402
-from sibyl.data import build_dataset  # noqa: E402
+from sibyl.data import cached_dataset  # noqa: E402
 from sibyl.features import make_supervised  # noqa: E402
 
 warnings.filterwarnings("ignore")
@@ -37,10 +37,16 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--horizon", type=int, default=21, help="forecast horizon in days")
     p.add_argument("--initial", type=int, default=756, help="initial train size")
     p.add_argument("--step", type=int, default=63, help="test-block size per fold")
-    p.add_argument("--deep", action="store_true", help="include the neural models (LSTM, GRU)")
+    p.add_argument("--deep", action="store_true", help="include the neural models")
+    p.add_argument(
+        "--archs",
+        default="lstm,gru,transformer",
+        help="comma-separated architectures to run with --deep",
+    )
     p.add_argument("--lookback", type=int, default=20, help="sequence length for neural models")
     p.add_argument("--epochs", type=int, default=80, help="max training epochs per fold")
     p.add_argument("--seed", type=int, default=1337, help="seed for the neural models")
+    p.add_argument("--no-cache", action="store_true", help="always re-download prices")
     return p.parse_args()
 
 
@@ -58,16 +64,23 @@ def build_predictors(args: argparse.Namespace) -> dict:
                 seed=args.seed,
             )
 
-        predictors["lstm"] = make("lstm")
-        predictors["gru"] = make("gru")
+        for arch in [a.strip() for a in args.archs.split(",") if a.strip()]:
+            predictors[arch] = make(arch)
     return predictors
 
 
 def main() -> None:
     args = parse_args()
     embargo = args.horizon  # drop exactly the overlap between train label and test
+    root = Path(__file__).resolve().parents[1]
 
-    raw = build_dataset(args.ticker, start=args.start, end=args.end, vol_window=args.horizon)
+    raw = cached_dataset(
+        args.ticker,
+        start=args.start,
+        end=args.end,
+        vol_window=args.horizon,
+        cache_dir=None if args.no_cache else root / "data" / "raw",
+    )
     frame = make_supervised(raw, horizon=args.horizon)
 
     predictors = build_predictors(args)
@@ -82,14 +95,27 @@ def main() -> None:
     print("\nWalk-forward results (mean +/- std across folds):")
     print(table.to_string(index=False))
 
-    results_dir = Path(__file__).resolve().parents[1] / "results"
+    paired = paired_comparison(per_fold, baseline="har")
+    if not paired.empty:
+        print("\nFold-by-fold vs HAR (positive mean_diff = better than HAR):")
+        print(paired.to_string(index=False))
+
+    results_dir = root / "results"
     plots_dir = results_dir / "plots"
     plots_dir.mkdir(parents=True, exist_ok=True)
     table.to_csv(results_dir / "backtest_metrics.csv", index=False)
+    per_fold.to_csv(results_dir / "backtest_folds.csv", index=False)
 
     fig, ax = plt.subplots(figsize=(12, 5))
     ax.plot(preds.index, preds["actual"], color="black", lw=1.2, label="actual")
-    styles = {"naive": ":", "moving_avg": "--", "har": "-", "lstm": "-", "gru": "-."}
+    styles = {
+        "naive": ":",
+        "moving_avg": "--",
+        "har": "-",
+        "lstm": "-",
+        "gru": "-.",
+        "transformer": "-",
+    }
     for name in preds.columns:
         if name == "actual":
             continue
@@ -102,6 +128,7 @@ def main() -> None:
     out_path = plots_dir / f"{args.ticker.lower()}_backtest.png"
     fig.savefig(out_path, dpi=120)
     print(f"\nSaved metrics -> {results_dir / 'backtest_metrics.csv'}")
+    print(f"Saved folds   -> {results_dir / 'backtest_folds.csv'}")
     print(f"Saved plot    -> {out_path}")
 
 
