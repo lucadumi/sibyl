@@ -105,6 +105,7 @@ def main() -> None:
     plots_dir.mkdir(parents=True, exist_ok=True)
     table.to_csv(results_dir / "backtest_metrics.csv", index=False)
     per_fold.to_csv(results_dir / "backtest_folds.csv", index=False)
+    preds.round(6).to_csv(results_dir / "backtest_predictions.csv")
 
     fig, ax = plt.subplots(figsize=(12, 5))
     ax.plot(preds.index, preds["actual"], color="black", lw=1.2, label="actual")
@@ -129,6 +130,7 @@ def main() -> None:
     fig.savefig(out_path, dpi=120)
     print(f"\nSaved metrics -> {results_dir / 'backtest_metrics.csv'}")
     print(f"Saved folds   -> {results_dir / 'backtest_folds.csv'}")
+    print(f"Saved preds   -> {results_dir / 'backtest_predictions.csv'}")
     print(f"Saved plot    -> {out_path}")
 
 
