@@ -15,6 +15,24 @@ from sibyl.data import TRADING_DAYS, realized_vol
 # Columns a model is allowed to see at time t (all backward-looking).
 FEATURE_COLS = ["rv_d", "rv_w", "rv_m", "rv_q", "rv_m_ma"]
 
+# Named subsets for the feature ablation. Each answers a specific question:
+# does the model actually use the long-horizon column, the smoothed level, or
+# anything beyond the current level at all?
+FEATURE_SETS = {
+    "all": list(FEATURE_COLS),
+    "har": ["rv_d", "rv_w", "rv_m"],          # only what the HAR baseline sees
+    "no_quarterly": ["rv_d", "rv_w", "rv_m", "rv_m_ma"],
+    "no_smoothed": ["rv_d", "rv_w", "rv_m", "rv_q"],
+    "level_only": ["rv_m"],                    # the naive forecast's single input
+}
+
+
+def resolve_features(spec: str) -> list:
+    """Map a feature-set name to its column list."""
+    if spec not in FEATURE_SETS:
+        raise ValueError(f"unknown feature set {spec!r}; choose from {list(FEATURE_SETS)}")
+    return list(FEATURE_SETS[spec])
+
 
 def make_supervised(df: pd.DataFrame, horizon: int = 21) -> pd.DataFrame:
     """Build features + forward-vol target from a frame with ``log_return``.
