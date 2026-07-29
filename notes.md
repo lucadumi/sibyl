@@ -13,7 +13,12 @@
    Metrics: RMSE, MAE, and directional accuracy vs naive (last value),
    moving-average, and a classical baseline (HAR model).
 5. **Success criterion:** the deep model must beat *every* baseline out-of-sample,
-   reported as mean ± spread over multiple seeds, not a single lucky run.
+   reported as mean and spread over multiple seeds, not a single lucky run.
+   **Outcome: not met.** The LSTM and GRU clearly beat naive and moving-average but only
+   match HAR, and the Transformer loses to it. Recorded rather than revised: the
+   criterion was the right one, and moving it after seeing the results would defeat the
+   purpose of setting it. Evidence in the results sections below (paired t = 0.59, seed
+   spread comparable to the margin, bootstrap Sharpe interval straddling zero).
 
 ## Decisions log
 - 2026-07-28: Target chosen = **equity volatility (SPY)**, per README's quant focus.
@@ -185,7 +190,7 @@ one can know.
 **A perfect vol forecast would be worth a fortune, and ours capture almost none of it.**
 The oracle lifts Sharpe from 0.87 to 2.14 and cuts max drawdown from -34% to -12%, so
 volatility forecasting is genuinely valuable in principle. Every real model lands
-between 0.79 and 0.96, capturing roughly 7 percent of the available gain. A paired
+between 0.79 and 0.96, capturing under 7 percent of the available gain. A paired
 moving-block bootstrap of the Sharpe gap against buy-and-hold:
 
 | strategy    | Sharpe gap | 95% interval    | beats buy-and-hold |
@@ -203,21 +208,22 @@ holding SPY**, which is the same verdict the paired RMSE test reached, now in un
 desk would care about.
 
 ### Costs change the ranking, and RMSE never saw it coming
-HAR wins on Sharpe at 1 bp but trades more than twice as much as the LSTM (18.8 vs 8.2
-annual turnover), so it decays fastest as trading gets expensive:
+HAR wins on Sharpe at zero cost but trades more than twice as much as the LSTM (18.8 vs
+8.2 annual turnover), so it decays more than twice as fast:
 
-| cost (bps)   | 0    | 1    | 5    | 10   | 20   |
+| cost (bps)   | 0    | 2    | 5    | 10   | 20   |
 |--------------|------|------|------|------|------|
-| har          | 0.97 | 0.96 | 0.91 | 0.85 | 0.72 |
+| har          | 0.97 | 0.94 | 0.91 | 0.85 | 0.72 |
 | lstm         | 0.96 | 0.95 | 0.93 | 0.90 | 0.85 |
-| gru          | 0.96 | 0.95 | 0.92 | 0.89 | 0.83 |
+| gru          | 0.96 | 0.94 | 0.92 | 0.89 | 0.83 |
 | buy_and_hold | 0.87 | 0.87 | 0.87 | 0.87 | 0.87 |
 
-The ranking flips around 3 to 5 bps, and past roughly 17 bps HAR falls below
-buy-and-hold while the LSTM is still ahead. **The LSTM's real advantage is not accuracy,
-it is smoothness**: its forecasts move less, so it trades less, so it survives higher
-costs. RMSE and directional accuracy are both blind to this, which is the argument for
-scoring a forecast the way it would actually be used.
+Crossings solved on a fine cost grid: HAR and the LSTM swap places at **1.9 bps**, HAR
+stops beating buy-and-hold at **8.3 bps**, and the LSTM keeps beating it until
+**17.5 bps** (GRU 14.2 bps). **The LSTM's real advantage is not accuracy, it is
+smoothness**: its forecasts move less, so it trades less, so it tolerates roughly double
+the trading cost. RMSE and directional accuracy are both blind to this, which is the
+argument for scoring a forecast the way it would actually be used.
 
 Caveats: financing is charged at zero by default while average leverage is about 1.15,
 which mildly flatters every targeted strategy relative to buy-and-hold (pass
