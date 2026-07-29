@@ -85,3 +85,41 @@ def aggregate(per_fold: pd.DataFrame) -> pd.DataFrame:
     agg.columns = [f"{m}_{stat}" for m, stat in agg.columns]
     agg["folds"] = per_fold.groupby("model")["fold"].nunique()
     return agg.reset_index().sort_values("rmse_mean").reset_index(drop=True)
+
+
+def paired_comparison(
+    per_fold: pd.DataFrame, baseline: str = "har", metric: str = "rmse"
+) -> pd.DataFrame:
+    """Compare every model against one baseline fold by fold.
+
+    A small gap between two mean scores is easy to over-read. Because every
+    model is scored on the *same* folds, the sharper question is how often a
+    model wins on a given fold and whether its average edge is big next to the
+    fold-to-fold variation of that edge. Reports the win rate, the mean paired
+    difference (positive means the model beats the baseline), and a paired
+    t-statistic as a rough scale for the gap. Test blocks are disjoint, but the
+    target horizon overlaps within a block, so treat the t-statistic as an
+    indication rather than a formal test.
+    """
+    wide = per_fold.pivot(index="fold", columns="model", values=metric)
+    if baseline not in wide.columns:
+        return pd.DataFrame()
+    rows = []
+    for model in wide.columns:
+        if model == baseline:
+            continue
+        diff = (wide[baseline] - wide[model]).dropna()  # positive = model is better
+        n = len(diff)
+        sd = float(diff.std(ddof=1)) if n > 1 else float("nan")
+        t = float(diff.mean() / (sd / np.sqrt(n))) if n > 1 and sd > 0 else float("nan")
+        rows.append(
+            {
+                "model": model,
+                f"beats_{baseline}_pct": float((diff > 0).mean()),
+                "mean_diff": float(diff.mean()),
+                "diff_std": sd,
+                "t_stat": t,
+                "folds": n,
+            }
+        )
+    return pd.DataFrame(rows).sort_values("mean_diff", ascending=False).reset_index(drop=True)
