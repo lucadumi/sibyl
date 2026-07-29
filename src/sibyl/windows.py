@@ -7,7 +7,7 @@ training positions only, so nothing about the test period leaks into scaling.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -36,9 +36,71 @@ class Scaler:
         return values * self.std + self.mean
 
 
-def feature_matrix(frame: pd.DataFrame) -> np.ndarray:
-    """Return the ``[N, F]`` feature array in canonical ``FEATURE_COLS`` order."""
-    return frame[list(FEATURE_COLS)].to_numpy(dtype=float)
+# Normalization recipes the ablation compares.
+NORMALIZATIONS = ("standard", "log", "none")
+
+
+@dataclass
+class Normalizer:
+    """A feature/target normalization recipe, fit on training rows only.
+
+    The three kinds answer "does normalization matter, and does modelling vol in
+    log space help?":
+
+    * ``standard`` - z-score the features and the target (the default).
+    * ``log`` - z-score the features, and regress the *log* target (volatility is
+      positive and right-skewed, so log space is roughly symmetric); predictions
+      are exponentiated back.
+    * ``none`` - feed raw features and raw target, no scaling at all.
+    """
+
+    kind: str
+    x_scaler: Optional[Scaler] = None
+    y_scaler: Optional[Scaler] = None
+
+    @classmethod
+    def fit(cls, X: np.ndarray, y: np.ndarray, kind: str = "standard") -> "Normalizer":
+        if kind not in NORMALIZATIONS:
+            raise ValueError(f"unknown normalization {kind!r}; choose from {list(NORMALIZATIONS)}")
+        if kind == "none":
+            return cls(kind=kind)
+        y_fit = np.log(np.clip(y, 1e-8, None)) if kind == "log" else y
+        return cls(
+            kind=kind,
+            x_scaler=Scaler.fit(X),
+            y_scaler=Scaler.fit(np.asarray(y_fit, dtype=float).reshape(-1, 1)),
+        )
+
+    def transform_x(self, X: np.ndarray) -> np.ndarray:
+        return X if self.x_scaler is None else self.x_scaler.transform(X)
+
+    def transform_y(self, y: np.ndarray) -> np.ndarray:
+        y = np.asarray(y, dtype=float)
+        if self.y_scaler is None:
+            return y
+        if self.kind == "log":
+            y = np.log(np.clip(y, 1e-8, None))
+        return self.y_scaler.transform(y.reshape(-1, 1)).ravel()
+
+    def inverse_y(self, z: np.ndarray) -> np.ndarray:
+        """Map model output back to volatility units."""
+        z = np.asarray(z, dtype=float)
+        if self.y_scaler is None:
+            return z
+        out = self.y_scaler.inverse(z.reshape(-1, 1)).ravel()
+        if self.kind == "log":
+            out = np.exp(np.clip(out, -30.0, 30.0))  # guard exp overflow
+        return out
+
+
+def feature_matrix(frame: pd.DataFrame, columns: Optional[Sequence[str]] = None) -> np.ndarray:
+    """Return the ``[N, F]`` feature array, in ``FEATURE_COLS`` order by default.
+
+    Passing ``columns`` selects a subset (and its order), which is what the
+    feature ablation varies.
+    """
+    cols = list(FEATURE_COLS) if columns is None else list(columns)
+    return frame[cols].to_numpy(dtype=float)
 
 
 def make_windows(
