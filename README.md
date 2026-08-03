@@ -237,3 +237,10 @@ runs stay comparable; pass `--no-cache` to refresh.
 Python, PyTorch, pandas, numpy, matplotlib, yfinance, pytest. No forecasting framework:
 the harness is deliberately hand-rolled, because the point of the project is the
 evaluation logic rather than the model zoo.
+
+## Licence
+
+[MIT](LICENSE) for the code, the harness, and the analysis. The cached price files
+under `data/` came from Yahoo Finance via `yfinance` and stay under their original
+provider's terms; they are committed so the backtest reproduces exactly, not as a
+redistributable dataset.
